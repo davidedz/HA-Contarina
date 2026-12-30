@@ -1,0 +1,48 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Contarina waste collection",
+        "description": "Choose the municipality to monitor and when to show the collection reminder.",
+        "data": {
+          "zone_id": "Municipality",
+          "reminder_start": "Reminder start (day before the collection)",
+          "reminder_end": "Reminder end (day of the collection)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This municipality is already configured.",
+      "cannot_connect": "Unable to download the list of municipalities from Contarina. Try again later.",
+      "invalid_zone": "The zone does not exist."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Collection reminder",
+        "description": "Choose when to show the collection reminder.",
+        "data": {
+          "reminder_start": "Reminder start (day before the collection)",
+          "reminder_end": "Reminder end (day of the collection)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "reminder": { "name": "Collection to put out" },
+      "upcoming": { "name": "Next collection" }
+    }
+  },
+  "issues": {
+    "deprecated_yaml": {
+      "title": "The Contarina YAML configuration is deprecated",
+      "description": "The YAML configuration of zone {zone_id} has been imported and is now managed from Settings > Devices & services.\n\nRemove the `platform: contarina` entry from `configuration.yaml` and restart Home Assistant."
+    },
+    "invalid_yaml_zone": {
+      "title": "The Contarina YAML configuration is not valid",
+      "description": "Zone {zone_id} does not exist, so the YAML configuration has not been imported.\n\nRemove the `platform: contarina` entry from `configuration.yaml`, restart Home Assistant and add the integration from Settings > Devices & services."
+    }
+  }
+}

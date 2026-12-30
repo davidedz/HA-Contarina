@@ -1,0 +1,48 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Raccolta rifiuti Contarina",
+        "description": "Scegli il comune da monitorare e quando mostrare il promemoria della raccolta.",
+        "data": {
+          "zone_id": "Comune",
+          "reminder_start": "Inizio promemoria (giorno prima della raccolta)",
+          "reminder_end": "Fine promemoria (giorno della raccolta)"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Questo comune è già configurato.",
+      "cannot_connect": "Impossibile scaricare l'elenco dei comuni da Contarina. Riprova più tardi.",
+      "invalid_zone": "La zona indicata non esiste."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Promemoria della raccolta",
+        "description": "Scegli quando mostrare il promemoria della raccolta.",
+        "data": {
+          "reminder_start": "Inizio promemoria (giorno prima della raccolta)",
+          "reminder_end": "Fine promemoria (giorno della raccolta)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "reminder": { "name": "Raccolta da esporre" },
+      "upcoming": { "name": "Prossima raccolta" }
+    }
+  },
+  "issues": {
+    "deprecated_yaml": {
+      "title": "La configurazione YAML di Contarina è deprecata",
+      "description": "La configurazione YAML della zona {zone_id} è stata importata: ora si gestisce da Impostazioni > Dispositivi e servizi.\n\nRimuovi da `configuration.yaml` la voce `platform: contarina` e riavvia Home Assistant."
+    },
+    "invalid_yaml_zone": {
+      "title": "La configurazione YAML di Contarina non è valida",
+      "description": "La zona {zone_id} non esiste, quindi la configurazione YAML non è stata importata.\n\nRimuovi da `configuration.yaml` la voce `platform: contarina`, riavvia Home Assistant e aggiungi l'integrazione da Impostazioni > Dispositivi e servizi."
+    }
+  }
+}

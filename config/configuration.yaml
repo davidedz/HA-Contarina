@@ -10,9 +10,3 @@ logger:
   default: info
   logs:
     custom_components.contarina: debug
-
-sensor:
-  - platform: contarina
-    zone_id: 20
-    name: "Svuotamenti"
-    api_url: "https://contarina.it/ajax/moduli/appbugfix/api.test/ecocalendari"

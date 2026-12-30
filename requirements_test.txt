@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest-homeassistant-custom-component==0.13.161
+# Newer versions do not work with the Home Assistant version above.
+josepy<2
+pycares<4.9
