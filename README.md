@@ -27,6 +27,14 @@ Mostra i bidoni da esporre. È visibile solo mentre il promemoria è attivo.
 type: custom:contarina-reminder-card
 ```
 
+### Raccolta di domani, compatta
+
+La stessa informazione in una sola riga. Nelle dashboard a sezioni la larghezza si regola dalla scheda **Layout**, fino a un minimo di 2 colonne: quando è molto stretta restano le icone e il giorno.
+
+```yaml
+type: custom:contarina-compact-card
+```
+
 ### Prossime raccolte
 
 In alto i giorni che mancano alla raccolta di ciascun rifiuto, sotto il calendario dei prossimi giorni.
@@ -42,9 +50,10 @@ Sono tutte facoltative e modificabili dall'editor grafico.
 
 | Opzione | Card | Descrizione |
 | --- | --- | --- |
-| `entity` | entrambe | Sensore da usare, necessario solo se hai configurato più comuni |
-| `title` | entrambe | Titolo della card |
+| `entity` | tutte | Sensore da usare, necessario solo se hai configurato più comuni |
+| `title` | raccolta di domani, prossime raccolte | Titolo della card |
 | `show_when_inactive` | raccolta di domani | Mostra la card anche quando non c'è nulla da esporre |
+| `show_when_inactive` | compatta | Fuori dagli orari del promemoria mostra la prossima raccolta |
 | `days` | prossime raccolte | Quanti giorni mostrare, da 1 a 31 (predefinito 7) |
 
 ## Sensori
