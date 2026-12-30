@@ -1,0 +1,331 @@
+/* Dashboard cards of the Contarina integration. Loaded automatically. */
+
+// Colors of the Contarina bins.
+const WASTE = {
+  secco: { label: "Secco", name: "Secco non riciclabile", color: "#7f827b", lid: "#696c66", glyph: "#fff", icon: "mdi:trash-can" },
+  umido: { label: "Umido", name: "Umido", color: "#7e3a13", lid: "#622c0d", glyph: "#fff", icon: "mdi:food-apple", bucket: true },
+  carta: { label: "Carta", name: "Carta", color: "#fdbe0f", lid: "#e0a500", glyph: "#3a2f00", icon: "mdi:newspaper-variant" },
+  vpl: { label: "VPL", name: "Vetro Plastica Lattine", color: "#0e6bb8", lid: "#0a5593", glyph: "#fff", icon: "mdi:bottle-soda" },
+  vegetale: { label: "Vegetale", name: "Vegetale", color: "#c08511", lid: "#a06d0a", glyph: "#fff", icon: "mdi:leaf" },
+};
+
+const BIN = (w) => `
+  <path d="M10 14 H38 L35.5 45 H12.5 Z" fill="${w.color}"/>
+  <rect x="8" y="39" width="5" height="8" rx="2" fill="#666a6e"/>
+  <rect x="35" y="39" width="5" height="8" rx="2" fill="#666a6e"/>
+  <path d="M11 9 Q12 5 15 5 H33 Q36 5 37 9 Z" fill="${w.lid}"/>
+  <rect x="7" y="9" width="34" height="5" rx="1.5" fill="${w.lid}"/>`;
+
+// The "umido" bin is a small bucket with a handle.
+const BUCKET = (w) => `
+  <path d="M9 18 L11 6 Q11.5 3 14 3 H34 Q36.5 3 37 6 L39 18" fill="none" stroke="#666a6e" stroke-width="2"/>
+  <path d="M10 19 H38 L35 46 H13 Z" fill="${w.color}"/>
+  <path d="M12 15 Q13 12 16 12 H32 Q35 12 36 15 Z" fill="${w.lid}"/>
+  <rect x="8" y="15" width="32" height="5" rx="1.5" fill="${w.lid}"/>`;
+
+const escapeHtml = (text) =>
+  String(text).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+const binIcon = (type) => {
+  const w = WASTE[type];
+  if (!w) return "";
+  return `<div class="bin ${w.bucket ? "bucket" : ""}" role="img" title="${w.name}" aria-label="${w.name}">
+    <svg viewBox="0 0 48 48" aria-hidden="true">${w.bucket ? BUCKET(w) : BIN(w)}</svg>
+    <ha-icon icon="${w.icon}" style="color:${w.glyph}"></ha-icon>
+  </div>`;
+};
+
+const countdown = (days) =>
+  days <= 0 ? "Oggi" : days === 1 ? "Domani" : `${days} giorni`;
+
+// "date" is a plain YYYY-MM-DD: format it in UTC so that the day never shifts.
+const formatDate = (date, options) => {
+  const text = new Intl.DateTimeFormat("it-IT", { timeZone: "UTC", ...options })
+    .format(new Date(`${date}T00:00:00Z`));
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+const LONG_DATE = { weekday: "long", day: "numeric", month: "long" };
+
+const rowDate = (date, days) => {
+  const text = formatDate(date, LONG_DATE);
+  return days <= 1 ? `<b>${countdown(days)}</b>, ${text.toLowerCase()}` : text;
+};
+
+const findEntity = (hass, translationKey) =>
+  Object.values(hass.entities || {}).find(
+    (entity) =>
+      entity.platform === "contarina" && entity.translation_key === translationKey
+  )?.entity_id;
+
+const STYLE = `
+  :host([hidden]) { display: none !important; }
+  ha-card { padding: 16px; box-sizing: border-box; height: 100%; }
+  .title { font-size: 1.2em; font-weight: 500; margin-bottom: 12px; }
+  .muted { color: var(--secondary-text-color); }
+  .bin { position: relative; width: var(--bin-size, 40px); height: var(--bin-size, 40px); flex: none; }
+  .bin svg { width: 100%; height: 100%; display: block; }
+  .bin ha-icon {
+    position: absolute; left: 50%; top: 58%; transform: translate(-50%, -50%);
+    --mdc-icon-size: calc(var(--bin-size, 40px) * 0.42);
+    display: flex;
+  }
+  .bin.bucket ha-icon { top: 68%; }
+`;
+
+class ContarinaCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+  }
+
+  setConfig(config) {
+    this._config = { ...config };
+    this._rendered = undefined;
+    if (this._hass) this._update();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._config) this._update();
+  }
+
+  // Set by the dashboard editor: the card must stay visible while editing.
+  set preview(preview) {
+    this._preview = preview;
+    this._rendered = undefined;
+    if (this._hass && this._config) this._update();
+  }
+
+  _update() {
+    const entityId =
+      this._config.entity || findEntity(this._hass, this.constructor.sensor);
+    const state = this._hass.states[entityId];
+    if (this._rendered && this._rendered.state === state) return;
+    this._rendered = { state };
+
+    let content;
+    if (!state) {
+      content = this._message("Sensore Contarina non trovato.");
+    } else if (state.state === "unavailable") {
+      content = this._message("Calendario Contarina non disponibile.");
+    } else {
+      content = this.render(state);
+    }
+
+    this._setHidden(content === null);
+    this.shadowRoot.innerHTML = content === null
+      ? ""
+      : `<style>${STYLE}${this.constructor.style || ""}</style><ha-card>${content}</ha-card>`;
+  }
+
+  _message(text) {
+    return `<div class="muted">${escapeHtml(text)}</div>`;
+  }
+
+  _title() {
+    return this._config.title
+      ? `<div class="title">${escapeHtml(this._config.title)}</div>`
+      : "";
+  }
+
+  _setHidden(hidden) {
+    if (this.hidden === hidden) return;
+    this.hidden = hidden;
+    // Tells the dashboard to also remove the space reserved for the card.
+    this.dispatchEvent(
+      new CustomEvent("card-visibility-changed", {
+        detail: { value: !hidden },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  getGridOptions() {
+    return { columns: 12, rows: "auto", min_columns: 6 };
+  }
+
+  static getStubConfig() {
+    return {};
+  }
+}
+
+/* Tomorrow's collection: visible only while the reminder is active. */
+class ContarinaReminderCard extends ContarinaCard {
+  static sensor = "reminder";
+
+  static style = `
+    .reminder { display: flex; align-items: center; gap: 16px; }
+    .bins { display: flex; flex: none; gap: 4px; --bin-size: 48px; }
+    .when { font-size: 0.95em; }
+    .what { font-size: 1.3em; font-weight: 500; line-height: 1.3; }
+  `;
+
+  render(state) {
+    const { active, types = [], days, until, Date: date } = state.attributes;
+    if (!active) {
+      return this._config.show_when_inactive || this._preview
+        ? this._title() + this._message("Nessun bidone da esporre.")
+        : null;
+    }
+    const end = new Intl.DateTimeFormat("it-IT", {
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: this._hass.config.time_zone,
+    }).format(new Date(until));
+    const day = formatDate(date, LONG_DATE);
+    return `${this._title()}
+      <div class="reminder">
+        <div class="bins">${types.map(binIcon).join("")}</div>
+        <div>
+          <div class="when muted">Raccolta di ${countdown(days).toLowerCase()}</div>
+          <div class="what">${types.map((t) => escapeHtml(WASTE[t]?.name ?? t)).join(" + ")}</div>
+          <div class="when muted">${day}, entro le ${end}</div>
+        </div>
+      </div>`;
+  }
+
+  getCardSize() {
+    return this.hidden ? 0 : 2;
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "entity", selector: { entity: { filter: { integration: "contarina", domain: "sensor" } } } },
+        { name: "title", selector: { text: {} } },
+        { name: "show_when_inactive", selector: { boolean: {} } },
+      ],
+      computeLabel,
+      computeHelper,
+    };
+  }
+}
+
+/* Countdown for each waste type and list of the next collections. */
+class ContarinaCalendarCard extends ContarinaCard {
+  static sensor = "upcoming";
+
+  static style = `
+    .countdowns { display: flex; justify-content: space-around; gap: 4px; text-align: center; }
+    .countdown { display: flex; flex-direction: column; align-items: center; min-width: 0; flex: 1; --bin-size: 48px; }
+    .countdown .days { font-weight: 500; margin-top: 4px; }
+    .countdown .label { font-size: 0.85em; }
+    .soon .days { color: var(--primary-color); }
+    .list { margin-top: 12px; border-top: 1px solid var(--divider-color); }
+    .row { display: flex; align-items: center; gap: 12px; padding: 8px 0; --bin-size: 32px; }
+    .row + .row { border-top: 1px solid var(--divider-color); }
+    .row .date { flex: 1; min-width: 0; }
+    .row .types { font-size: 0.9em; }
+    .row .bins { display: flex; gap: 2px; }
+    .list > .muted { padding-top: 12px; }
+  `;
+
+  render(state) {
+    const { upcoming = [], next_by_type: next = {} } = state.attributes;
+    const limit = this._config.days ?? 7;
+
+    const countdowns = Object.entries(next)
+      .filter(([type]) => WASTE[type])
+      .sort(([, a], [, b]) => a.days - b.days)
+      .map(
+        ([type, { days, date }]) => `
+        <div class="countdown ${days <= 1 ? "soon" : ""}" title="${formatDate(date, { dateStyle: "full" })}">
+          ${binIcon(type)}
+          <div class="days">${countdown(days)}</div>
+          <div class="label muted">${WASTE[type].label}</div>
+        </div>`
+      );
+
+    const rows = upcoming
+      .filter(({ days }) => days <= limit)
+      .map(
+        ({ date, days, types }) => `
+        <div class="row">
+          <div class="date">
+            <div>${rowDate(date, days)}</div>
+            <div class="types muted">${types.map((t) => escapeHtml(WASTE[t]?.name ?? t)).join(" + ")}</div>
+          </div>
+          <div class="bins">${types.map(binIcon).join("")}</div>
+        </div>`
+      );
+
+    return `${this._title()}
+      <div class="countdowns">${countdowns.join("")}</div>
+      <div class="list">${rows.join("") || this._message("Nessuna raccolta nei prossimi giorni.")}</div>`;
+  }
+
+  getCardSize() {
+    return 6;
+  }
+
+  static getStubConfig() {
+    return { days: 7 };
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "entity", selector: { entity: { filter: { integration: "contarina", domain: "sensor", device_class: "date" } } } },
+        { name: "title", selector: { text: {} } },
+        { name: "days", selector: { number: { min: 1, max: 31, mode: "box" } } },
+      ],
+      computeLabel,
+      computeHelper,
+    };
+  }
+}
+
+const LABELS = {
+  entity: "Sensore",
+  title: "Titolo",
+  show_when_inactive: "Mostra anche quando non c'è nulla da esporre",
+  days: "Giorni da mostrare",
+};
+
+function computeLabel(schema) {
+  return LABELS[schema.name];
+}
+
+function computeHelper(schema) {
+  return schema.name === "entity"
+    ? "Da indicare solo se hai configurato più comuni."
+    : undefined;
+}
+
+const CARDS = [
+  {
+    type: "contarina-reminder-card",
+    element: ContarinaReminderCard,
+    name: "Contarina: raccolta di domani",
+    description: "I bidoni da esporre, visibile solo negli orari del promemoria.",
+  },
+  {
+    type: "contarina-calendar-card",
+    element: ContarinaCalendarCard,
+    name: "Contarina: prossime raccolte",
+    description: "Giorni mancanti per ogni rifiuto e calendario dei prossimi giorni.",
+  },
+];
+
+window.customCards = window.customCards || [];
+for (const { type, name, description } of CARDS) {
+  window.customCards.push({
+    type,
+    name,
+    description,
+    preview: true,
+    documentationURL: "https://github.com/davidedz/HA-Contarina",
+  });
+}
+
+// Home Assistant replaces window.customElements while starting: elements defined
+// before that are lost, so wait for the app and then use the current registry.
+window.customElements.whenDefined("home-assistant").then(() => {
+  for (const { type, element } of CARDS) {
+    if (!window.customElements.get(type)) {
+      window.customElements.define(type, element);
+    }
+  }
+});

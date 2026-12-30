@@ -1,265 +1,163 @@
-"""Imlement the Contarina sensor."""
+"""Sensors of the Contarina integration."""
 
-import json
-import logging
-from datetime import UTC, datetime, timedelta
-from enum import Enum
-from pathlib import Path
+from __future__ import annotations
 
-import requests
+from datetime import date, timedelta
+from typing import TYPE_CHECKING, Any
+
 import voluptuous as vol
-from homeassistant.components.sensor import SensorEntity
-from homeassistant.const import CONF_NAME
-from homeassistant.helpers import config_validation as cv
+from homeassistant.components.sensor import (
+    PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
+)
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.config_entries import SOURCE_IMPORT
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import PlatformNotReady
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
-_LOGGER = logging.getLogger(__name__)
+from .const import CONF_ZONE_ID, DOMAIN, WASTE_LABELS
+from .coordinator import ContarinaConfigEntry, ContarinaCoordinator
 
-# URL dell'API da chiamare
-CONF_API_URL = "api_url"
-DEFAULT_NAME = "API Sensor"
-CONF_ZONE_ID = "zone_id"
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.entity_platform import AddEntitiesCallback
+    from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
-# Definiamo lo schema della configurazione
-CONFIG_SCHEMA = vol.Schema(
-    {
-        vol.Required(CONF_API_URL): cv.string,
-        vol.Required(CONF_ZONE_ID): cv.string,
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-    },
-    extra=vol.ALLOW_EXTRA,
+# How many days ahead are listed in the attributes of the calendar sensor.
+UPCOMING_DAYS = 31
+
+# Deprecated: only used to import the YAML configuration.
+PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
+    {vol.Required(CONF_ZONE_ID): vol.Coerce(int)}, extra=vol.ALLOW_EXTRA
 )
 
 
-def setup_platform(hass, config, add_entities, discovery_info=None) -> None:
-    """Configure platform of the sensor."""
-    api_url = config.get(CONF_API_URL)
-    zone_id = config.get(CONF_ZONE_ID)
-
-    name_svuotamento_di_oggi = "Svuotamento di Oggi"
-    unique_id_svuotamento_di_oggi = (
-        f"contarina_{name_svuotamento_di_oggi.lower().replace(' ', '_')}_{zone_id}"
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,  # noqa: ARG001
+    discovery_info: DiscoveryInfoType | None = None,  # noqa: ARG001
+) -> None:
+    """Import the deprecated YAML configuration."""
+    zone_id = str(config[CONF_ZONE_ID])
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_IMPORT}, data={CONF_ZONE_ID: zone_id}
     )
-    svuotamento_di_oggi = APISensor(
-        name_svuotamento_di_oggi,
-        api_url,
-        zone_id,
-        unique_id_svuotamento_di_oggi,
-        EmptyingSensorType.TodayEmptying,
+    if result["type"] is FlowResultType.ABORT and result["reason"] == "cannot_connect":
+        msg = "Contarina is unreachable, the YAML import will be retried"
+        raise PlatformNotReady(msg)
+
+    invalid = (
+        result["type"] is FlowResultType.ABORT and result["reason"] == "invalid_zone"
+    )
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        f"deprecated_yaml_{zone_id}",
+        is_fixable=False,
+        severity=ir.IssueSeverity.ERROR if invalid else ir.IssueSeverity.WARNING,
+        translation_key="invalid_yaml_zone" if invalid else "deprecated_yaml",
+        translation_placeholders={"zone_id": zone_id},
     )
 
-    add_entities([svuotamento_di_oggi], True)
+
+async def async_setup_entry(
+    hass: HomeAssistant,  # noqa: ARG001
+    entry: ContarinaConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up the sensors of a zone."""
+    async_add_entities(
+        [ReminderSensor(entry.runtime_data), UpcomingSensor(entry.runtime_data)]
+    )
 
 
-class APISensor(SensorEntity):
-    """Implementa il sensore per fare la chiamata API e restituire il JSON."""
+class ContarinaSensor(CoordinatorEntity[ContarinaCoordinator], SensorEntity):
+    """Base class of the Contarina sensors."""
 
-    def __init__(self, name, api_url, zone_id, unique_id, type_of_sensor):
-        """Inizializza il sensore."""
-        self._name = name
-        self._api_url = api_url
-        self._zone_id = zone_id
-        self._unique_id = unique_id
-        self._type_of_sensor = type_of_sensor
-        self._state = None
-        self._attributes = {}
-        self._last_api_call = None
+    _attr_has_entity_name = True
 
-        data_dir = Path("config/.storage/contarina")
-        data_dir.mkdir(parents=True, exist_ok=True)
-
-        self._file_path = data_dir / "ecocalendari.json"
-
-        _LOGGER.debug("Zone ID: %s", self._zone_id)
-
-    @property
-    def name(self):
-        """Restituisce il nome del sensore."""
-        return self._name
-
-    @property
-    def state(self):
-        """Restituisce lo stato attuale (in questo caso, il JSON come stringa)."""
-        return self._state
-
-    @property
-    def zone_id(self):
-        """Restituisce lo stato attuale (in questo caso, il JSON come stringa)."""
-        return self._zone_id
-
-    @property
-    def extra_state_attributes(self):
-        """Restituisce gli attributi extra del sensore."""
-        return self._attributes
-
-    @property
-    def unique_id(self):
-        """Restituisce l'ID unico del sensore."""
-        return self._unique_id
-
-    @property
-    def last_api_call(self):
-        """Return the last time the API have been called."""
-        return self._last_api_call
-
-    def update(self, now=None):
-        """Esegui l'aggiornamento dei dati chiamando l'API."""
-        try:
-            if (
-                (self.last_api_call is None)
-                or (
-                    datetime.__sub__(datetime.now(), self.last_api_call)
-                    > timedelta(days=1)
-                )
-                or not (self._file_path.exists())
-            ):
-                response = requests.get(self._api_url, timeout=10)
-                response.raise_for_status()
-
-                self._last_api_call = datetime.now()
-                data = response.json()
-                json_string = json.dumps(data)
-                save_string_to_file(self, json.dumps(data))
-                _LOGGER.info(
-                    "Rquested Ecocalendari form contarina API %s", datetime.now()
-                )
-
-                emptyingsDays = deserializeEmptyingDays(json_string)
-            else:
-                json_file_content = read_string_from_file(self)
-                emptyingsDays = deserializeEmptyingDays(json_file_content)
-
-            emptyingsDays = getRequestedZone(emptyingsDays, self.zone_id)
-
-            if self._type_of_sensor == EmptyingSensorType.NextEmptying:
-                day_of_emptying = get_next_emptying(emptyingsDays, self._zone_id)
-            else:
-                day_of_emptying = get_emptying_to_be_done(emptyingsDays, self._zone_id)
-
-            if day_of_emptying is not None:
-                emptyings = day_of_emptying.emptyings
-                emptyings = emptyings.replace("1", "Secco")
-                emptyings = emptyings.replace("2", "Vegetale")
-                emptyings = emptyings.replace("3", "Umido")
-                emptyings = emptyings.replace("4", "VPL")
-                emptyings = emptyings.replace("5", "Carta")
-
-                self._state = emptyings
-                self._attributes = {
-                    "Date": day_of_emptying.date.date(),
-                    "Zone ID": self.zone_id,
-                }
-            else:
-                self._state = ""
-                self._attributes = {
-                    "Date": "",
-                    "Zone ID": "",
-                }
-
-        except requests.exceptions.RequestException as e:
-            _LOGGER.error("Errore nella chiamata API: %s", e)
-            self._state = None
-
-
-class EmptyingDay:
-    """Describe the emptying day, with emptyings and id of the zone."""
-
-    def __init__(
-        self, id, ecocalendario_id, giorno, last_update, cancellato, svuotamenti
-    ):
-        self.id = id
-        self.idEcocalendario = ecocalendario_id
-        self.dayTimestamp = giorno
-        self.lastUpdateTimestamp = last_update
-        self.canceled = cancellato
-        self.emptyings = svuotamenti
-        self.date = datetime.fromtimestamp(self.dayTimestamp, UTC).astimezone(
-            datetime.now().tzinfo
+    def __init__(self, coordinator: ContarinaCoordinator) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, coordinator.zone_id)},
+            name=f"Contarina {coordinator.name}",
+            manufacturer="Contarina S.p.A.",
+            entry_type=DeviceEntryType.SERVICE,
         )
-        self.date = self.date
-
-    def __repr__(self) -> str:
-        return f"EmptyingDay(id={self.id}, idEcocalendario={self.idEcocalendario})"
 
 
-class EmptyingSensorType(Enum):
-    """Define the type of sensor."""
+class ReminderSensor(ContarinaSensor):
+    """The collection to prepare now; empty when there is nothing to do."""
 
-    NextEmptying = 1
-    TodayEmptying = 2
+    _attr_translation_key = "reminder"
 
-
-def deserializeEmptyingDays(jsonString):
-    data = json.loads(jsonString)
-    emptyingDays = [
-        EmptyingDay(
-            d["id"],
-            d["ecocalendario_id"],
-            d["giorno"],
-            d["last_update"],
-            d["cancellato"],
-            d["svuotamenti"],
+    def __init__(self, coordinator: ContarinaCoordinator) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        # Same id of the old YAML sensor, so that its entity is preserved.
+        self._attr_unique_id = (
+            f"contarina_svuotamento_di_oggi_{self.coordinator.zone_id}"
         )
-        for d in data
-    ]
-    return sorted(emptyingDays, key=lambda day: day.date)
+
+    @property
+    def native_value(self) -> str:
+        """Return the names of the waste types to prepare."""
+        reminder = self.coordinator.active_reminder()
+        return ",".join(WASTE_LABELS[t] for t in reminder[1]) if reminder else ""
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the details of the collection."""
+        attributes: dict[str, Any] = {
+            "Date": "",
+            "Zone ID": self.coordinator.zone_id,
+            "active": False,
+            "types": [],
+        }
+        if reminder := self.coordinator.active_reminder():
+            day, types = reminder
+            attributes |= {
+                "Date": day.isoformat(),
+                "active": True,
+                "types": types,
+                "days": (day - dt_util.now().date()).days,
+                "until": self.coordinator.reminder_window(day)[1].isoformat(),
+            }
+        return attributes
 
 
-def getRequestedZone(emptyingDays: list[EmptyingDay], zone) -> list[EmptyingDay]:
-    """Get Requested Zone"""
-    daysOfRequestedZone = [day for day in emptyingDays if day.idEcocalendario == zone]
-    return daysOfRequestedZone
+class UpcomingSensor(ContarinaSensor):
+    """The date of the next collection, with the calendar in the attributes."""
 
+    _attr_translation_key = "upcoming"
+    _attr_device_class = SensorDeviceClass.DATE
+    _unrecorded_attributes = frozenset({"upcoming", "next_by_type"})
 
-def get_next_emptying(emptyingDays: list[EmptyingDay], zone_id):
-    """Get next emptying"""
-    return [
-        day
-        for day in emptyingDays
-        if day.idEcocalendario == zone_id and day.emptyings != ""
-    ][0]
+    def __init__(self, coordinator: ContarinaCoordinator) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"contarina_prossima_raccolta_{coordinator.zone_id}"
 
+    @property
+    def native_value(self) -> date | None:
+        """Return the date of the next collection."""
+        return next(iter(self.coordinator.upcoming()), None)
 
-def get_emptying_to_be_done(emptyingDays: list[EmptyingDay], zone_id) -> EmptyingDay:
-    """Get emptying to be done."""
-    today = datetime.now()
-    if today.hour >= 8:
-        giorni = [
-            day
-            for day in emptyingDays
-            if day.idEcocalendario == zone_id
-            and day.date.date() == (today + timedelta(days=1)).date()
-        ]
-        if len(giorni) >= 1:
-            return giorni[0]
-        return None
-
-    giorni = [
-        day
-        for day in emptyingDays
-        if day.idEcocalendario == zone_id and day.date.date() == today.date()
-    ]
-    if len(giorni) >= 1:
-        return giorni[0]
-    return None
-
-
-def save_string_to_file(self, stringToWrite):
-    """Salva la stringa JSON in un file."""
-    try:
-        with Path.open(self._file_path, "w") as json_file:
-            json_file.write(stringToWrite)
-    except OSError as e:
-        _LOGGER.error(f"Errore durante il salvataggio del file JSON: {e}")
-
-
-def read_string_from_file(self) -> str:
-    """Legge il file JSON e restituisce i dati."""
-    try:
-        if self._file_path.exists():
-            return self._file_path.read_text()
-        else:
-            _LOGGER.error("Il file %s non esiste.", self._file_path)
-            return None
-    except OSError as e:
-        _LOGGER.error("Errore durante la lettura del file JSON: '%s'", e)
-        return None
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the next collections and the next date of each waste type."""
+        today = dt_util.now().date()
+        upcoming = []
+        next_by_type: dict[str, dict[str, Any]] = {}
+        for day, types in self.coordinator.upcoming().items():
+            when = {"date": day.isoformat(), "days": (day - today).days}
+            if day <= today + timedelta(days=UPCOMING_DAYS):
+                upcoming.append({**when, "types": types})
+            for waste_type in types:
+                next_by_type.setdefault(waste_type, when)
+        return {"upcoming": upcoming, "next_by_type": next_by_type}
