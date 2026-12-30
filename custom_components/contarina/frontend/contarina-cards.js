@@ -52,11 +52,35 @@ const rowDate = (date, days) => {
   return days <= 1 ? `<b>${countdown(days)}</b>, ${text.toLowerCase()}` : text;
 };
 
-const findEntity = (hass, translationKey) =>
-  Object.values(hass.entities || {}).find(
+const contarinaSensors = (hass, translationKey) =>
+  Object.values(hass?.entities || {}).filter(
     (entity) =>
       entity.platform === "contarina" && entity.translation_key === translationKey
-  )?.entity_id;
+  );
+
+// Each municipality is a device with two sensors: whichever is configured, return
+// the requested one of the same municipality.
+const findEntity = (hass, configured, translationKey) => {
+  const sensors = contarinaSensors(hass, translationKey);
+  if (!configured) return sensors[0]?.entity_id;
+  const device = hass.entities?.[configured]?.device_id;
+  const sibling = device && sensors.find((entity) => entity.device_id === device);
+  return sibling ? sibling.entity_id : configured;
+};
+
+// Offers only the sensors that the card can use.
+const entityField = (translationKey) => {
+  const hass = document.querySelector("home-assistant")?.hass;
+  const sensors = contarinaSensors(hass, translationKey).map((e) => e.entity_id);
+  return {
+    name: "entity",
+    selector: {
+      entity: sensors.length
+        ? { include_entities: sensors }
+        : { filter: { integration: "contarina", domain: "sensor" } },
+    },
+  };
+};
 
 const STYLE = `
   :host([hidden]) { display: none !important; }
@@ -98,11 +122,10 @@ class ContarinaCard extends HTMLElement {
   }
 
   _update() {
-    const entityId =
-      this._config.entity || findEntity(this._hass, this.constructor.sensor);
-    const state = this._hass.states[entityId];
-    if (this._rendered && this._rendered.state === state) return;
-    this._rendered = { state };
+    const state = this._state(this.constructor.sensor);
+    const upcoming = this._state("upcoming");
+    if (this._rendered?.state === state && this._rendered?.upcoming === upcoming) return;
+    this._rendered = { state, upcoming };
 
     let content;
     if (!state) {
@@ -117,6 +140,12 @@ class ContarinaCard extends HTMLElement {
     this.shadowRoot.innerHTML = content === null
       ? ""
       : `<style>${STYLE}${this.constructor.style || ""}</style><ha-card>${content}</ha-card>`;
+  }
+
+  _state(translationKey) {
+    return this._hass.states[
+      findEntity(this._hass, this._config.entity, translationKey)
+    ];
   }
 
   _message(text) {
@@ -193,11 +222,85 @@ class ContarinaReminderCard extends ContarinaCard {
   static getConfigForm() {
     return {
       schema: [
-        { name: "entity", selector: { entity: { filter: { integration: "contarina", domain: "sensor" } } } },
+        entityField(this.sensor),
         { name: "title", selector: { text: {} } },
         { name: "show_when_inactive", selector: { boolean: {} } },
       ],
       computeLabel,
+      computeHelper,
+    };
+  }
+}
+
+/* One-row version of the reminder, readable even when it is very narrow. */
+class ContarinaCompactCard extends ContarinaCard {
+  static sensor = "reminder";
+
+  static style = `
+    ha-card { padding: 0; min-height: 56px; container-type: inline-size; overflow: hidden; }
+    .compact, ha-card > .muted { display: flex; align-items: center; height: 100%; min-height: 54px; box-sizing: border-box; padding: 0 12px; }
+    .compact { gap: 10px; }
+    .bins { display: flex; flex: none; gap: 2px; --bin-size: 34px; }
+    .text { min-width: 0; line-height: 1.35; }
+    .text div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .when { font-weight: 500; }
+    .what { font-size: 0.85em; }
+    @container (max-width: 190px) {
+      .compact { gap: 8px; padding: 0 8px; }
+      .bins { --bin-size: 28px; }
+    }
+    @container (max-width: 135px) {
+      .compact { flex-direction: column; justify-content: center; gap: 0; padding: 0 2px; }
+      .bins { gap: 0; --bin-size: 30px; }
+      .bins.many { --bin-size: 22px; }
+      .text { max-width: 100%; font-size: 0.8em; }
+      .what { display: none; }
+    }
+    @container (max-width: 72px) {
+      .bins { --bin-size: 24px; }
+      .bins.many { --bin-size: 16px; }
+    }
+  `;
+
+  render(state) {
+    let { active, types = [], days, Date: date } = state.attributes;
+    if (!active) {
+      if (!this._config.show_when_inactive && !this._preview) return null;
+      const next = this._state("upcoming")?.attributes.upcoming?.[0];
+      if (!next) return this._message("Nessuna raccolta");
+      ({ types, days, date } = next);
+    }
+    const what = types.map((t) => WASTE[t]?.label ?? t).join(", ");
+    const when =
+      days <= 1 ? countdown(days) : formatDate(date, { weekday: "short", day: "numeric", month: "short" });
+    return `
+      <div class="compact" title="${escapeHtml(`${formatDate(date, LONG_DATE)}: ${what}`)}">
+        <div class="bins ${types.length > 2 ? "many" : ""}">${types.map(binIcon).join("")}</div>
+        <div class="text">
+          <div class="when">${when}</div>
+          <div class="what muted">${escapeHtml(what)}</div>
+        </div>
+      </div>`;
+  }
+
+  getCardSize() {
+    return this.hidden ? 0 : 1;
+  }
+
+  getGridOptions() {
+    return { columns: 6, rows: 1, min_columns: 2, min_rows: 1, max_rows: 1 };
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        entityField(this.sensor),
+        { name: "show_when_inactive", selector: { boolean: {} } },
+      ],
+      computeLabel: (schema) =>
+        schema.name === "show_when_inactive"
+          ? "Fuori orario mostra la prossima raccolta"
+          : computeLabel(schema),
       computeHelper,
     };
   }
@@ -267,7 +370,7 @@ class ContarinaCalendarCard extends ContarinaCard {
   static getConfigForm() {
     return {
       schema: [
-        { name: "entity", selector: { entity: { filter: { integration: "contarina", domain: "sensor", device_class: "date" } } } },
+        entityField(this.sensor),
         { name: "title", selector: { text: {} } },
         { name: "days", selector: { number: { min: 1, max: 31, mode: "box" } } },
       ],
@@ -300,6 +403,12 @@ const CARDS = [
     element: ContarinaReminderCard,
     name: "Contarina: raccolta di domani",
     description: "I bidoni da esporre, visibile solo negli orari del promemoria.",
+  },
+  {
+    type: "contarina-compact-card",
+    element: ContarinaCompactCard,
+    name: "Contarina: raccolta di domani (compatta)",
+    description: "I bidoni da esporre in una sola riga, anche su due colonne.",
   },
   {
     type: "contarina-calendar-card",
