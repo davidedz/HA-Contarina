@@ -82,9 +82,20 @@ const entityField = (translationKey) => {
   };
 };
 
+const HOLD_TIME = 500;
+
+const actionField = (name) => ({
+  name,
+  selector: { ui_action: { default_action: "none" } },
+});
+
+const ACTION_FIELDS = [actionField("tap_action"), actionField("hold_action")];
+
 const STYLE = `
   :host([hidden]) { display: none !important; }
   ha-card { padding: 16px; box-sizing: border-box; height: 100%; }
+  ha-card.clickable { cursor: pointer; -webkit-touch-callout: none; user-select: none; }
+  ha-card.clickable:focus-visible { outline: 2px solid var(--primary-color); }
   .title { font-size: 1.2em; font-weight: 500; margin-bottom: 12px; }
   .muted { color: var(--secondary-text-color); }
   .bin { position: relative; width: var(--bin-size, 40px); height: var(--bin-size, 40px); flex: none; }
@@ -101,6 +112,7 @@ class ContarinaCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
+    this._listenActions(this.shadowRoot);
   }
 
   setConfig(config) {
@@ -139,7 +151,62 @@ class ContarinaCard extends HTMLElement {
     this._setHidden(content === null);
     this.shadowRoot.innerHTML = content === null
       ? ""
-      : `<style>${STYLE}${this.constructor.style || ""}</style><ha-card>${content}</ha-card>`;
+      : `<style>${STYLE}${this.constructor.style || ""}</style>
+        <ha-card ${this._clickable() ? 'class="clickable" tabindex="0" role="button"' : ""}>${content}</ha-card>`;
+  }
+
+  _hasAction(action) {
+    const config = this._config?.[`${action}_action`];
+    return Boolean(config) && config.action !== "none";
+  }
+
+  _clickable() {
+    return this._hasAction("tap") || this._hasAction("hold");
+  }
+
+  // Home Assistant runs the action, including confirmations and navigation.
+  _runAction(action) {
+    if (!this._hasAction(action)) return;
+    const entity = findEntity(this._hass, this._config.entity, this.constructor.sensor);
+    this.dispatchEvent(
+      new CustomEvent("hass-action", {
+        detail: { config: { ...this._config, entity }, action },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  _listenActions(root) {
+    let timer;
+    let held = false;
+    const cancel = () => clearTimeout(timer);
+
+    root.addEventListener("pointerdown", (event) => {
+      cancel();
+      held = false;
+      if (event.button !== 0 || !this._hasAction("hold")) return;
+      timer = setTimeout(() => {
+        held = true;
+        this._runAction("hold");
+      }, HOLD_TIME);
+    });
+    for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
+      this.addEventListener(type, cancel);
+    }
+    // A long press on a touch screen would open the browser menu.
+    root.addEventListener("contextmenu", (event) => {
+      if (this._hasAction("hold")) event.preventDefault();
+    });
+    root.addEventListener("click", () => {
+      if (!held) this._runAction("tap");
+      held = false;
+    });
+    root.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      if (!event.repeat) this._runAction("tap");
+    });
   }
 
   _state(translationKey) {
@@ -225,6 +292,7 @@ class ContarinaReminderCard extends ContarinaCard {
         entityField(this.sensor),
         { name: "title", selector: { text: {} } },
         { name: "show_when_inactive", selector: { boolean: {} } },
+        ...ACTION_FIELDS,
       ],
       computeLabel,
       computeHelper,
@@ -296,6 +364,7 @@ class ContarinaCompactCard extends ContarinaCard {
       schema: [
         entityField(this.sensor),
         { name: "show_when_inactive", selector: { boolean: {} } },
+        ...ACTION_FIELDS,
       ],
       computeLabel: (schema) =>
         schema.name === "show_when_inactive"
@@ -373,6 +442,7 @@ class ContarinaCalendarCard extends ContarinaCard {
         entityField(this.sensor),
         { name: "title", selector: { text: {} } },
         { name: "days", selector: { number: { min: 1, max: 31, mode: "box" } } },
+        ...ACTION_FIELDS,
       ],
       computeLabel,
       computeHelper,
@@ -385,6 +455,8 @@ const LABELS = {
   title: "Titolo",
   show_when_inactive: "Mostra anche quando non c'è nulla da esporre",
   days: "Giorni da mostrare",
+  tap_action: "Azione al tocco",
+  hold_action: "Azione alla pressione prolungata",
 };
 
 function computeLabel(schema) {

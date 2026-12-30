@@ -55,6 +55,17 @@ Sono tutte facoltative e modificabili dall'editor grafico.
 | `show_when_inactive` | raccolta di domani | Mostra la card anche quando non c'è nulla da esporre |
 | `show_when_inactive` | compatta | Fuori dagli orari del promemoria mostra la prossima raccolta |
 | `days` | prossime raccolte | Quanti giorni mostrare, da 1 a 31 (predefinito 7) |
+| `tap_action` | tutte | Azione eseguita al tocco (predefinita: nessuna) |
+| `hold_action` | tutte | Azione eseguita alla pressione prolungata (predefinita: nessuna) |
+
+Le azioni sono [quelle standard di Home Assistant](https://www.home-assistant.io/dashboards/actions/): aprire i dettagli, cambiare pagina, aprire un link, eseguire un'azione e così via. Ad esempio, per avviare uno script:
+
+```yaml
+type: custom:contarina-compact-card
+tap_action:
+  action: perform-action
+  perform_action: script.bidoni_esposti
+```
 
 ## Sensori
 
